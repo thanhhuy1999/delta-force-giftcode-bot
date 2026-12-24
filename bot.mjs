@@ -140,7 +140,8 @@ async function doScan() {
   for (const r of results) state.health[r.src.id] = r.error ? { error: r.error } : { count: r.active.length };
   state.lastScan = now;
 
-  if (fresh.size) broadcast([`🎁 <b>Có ${fresh.size} giftcode Delta Force mới!</b>`, '', ...[...fresh.values()].map(line), '', footer]);
+  if (fresh.size) broadcast([`🎁 <b>Có ${fresh.size} giftcode Delta Force mới!</b>`, '', ...[...fresh.values()].map(line), '',
+    ...(fresh.size > 1 ? ['📎 <b>Chép tất cả:</b>', joined([...fresh.values()]), ''] : []), footer]);
   if (!ok.length && !state.downAlerted) {
     state.downAlerted = true;
     broadcast(['⚠️ Bot không đọc được trang nào cả. Gõ /status để xem lỗi.']);
@@ -152,6 +153,8 @@ async function doScan() {
 }
 
 const footer = `👉 <a href="${REDEEM}">Trang đổi code Garena</a>`;
+// Một dòng gồm nhiều code cách nhau bởi dấu cách, chạm một lần là chép hết
+const joined = (list) => `<code>${esc(list.map((c) => c.code).join(' '))}</code>`;
 function line(c) {
   const intl = c.sources.length && c.sources.every((id) => SOURCES.find((s) => s.id === id)?.region !== 'VN');
   return `<code>${esc(c.code)}</code>${c.reward ? ' – ' + esc(c.reward) : ''}\n   <i>${c.sources.map(nameOf).map(esc).join(', ')}</i>`
@@ -175,9 +178,12 @@ async function onMessage(msg) {
     state.subscribers = state.subscribers.filter((c) => c !== chat);
     queue(chat, ['🔕 Đã tắt thông báo. Gõ /start để bật lại.']);
   } else if (cmd === '/codes') {
-    const list = Object.values(state.codes).filter((c) => c.sources.length)
-      .sort((a, b) => a.expiredAt.length - b.expiredAt.length || b.first.localeCompare(a.first) || b.sources.length - a.sources.length).slice(0, 30);
-    queue(chat, list.length ? [`📋 <b>${list.length} code đang được đăng</b> (chưa chắc còn hạn, chạm để chép)`, '', ...list.map(line), '', footer] : ['Chưa có dữ liệu, thử lại sau ít phút.']);
+    const all = Object.values(state.codes).filter((c) => c.sources.length)
+      .sort((a, b) => a.expiredAt.length - b.expiredAt.length || b.first.localeCompare(a.first) || b.sources.length - a.sources.length);
+    const list = all.slice(0, 30);
+    const usable = all.filter((c) => !c.expiredAt.length).slice(0, 120); // giữ dòng gộp dưới giới hạn 4096 ký tự của Telegram
+    queue(chat, list.length ? [`📋 <b>${list.length} code đang được đăng</b> (chưa chắc còn hạn, chạm để chép)`, '', ...list.map(line), '',
+      ...(usable.length ? [`📎 <b>Chép tất cả ${usable.length} code chưa bị ghi hết hạn:</b>`, joined(usable), ''] : []), footer] : ['Chưa có dữ liệu, thử lại sau ít phút.']);
   } else if (cmd === '/check') {
     if (Date.now() - lastManual < 60_000) queue(chat, ['⏳ Vừa quét xong, đợi 1 phút rồi thử lại.']);
     else {
