@@ -2,6 +2,7 @@
 //   node bot.mjs         chạy liên tục trên máy (token trong .env)
 //   node bot.mjs --once  trả lời lệnh đang chờ, quét một lượt rồi thoát (GitHub Actions)
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,9 @@ import { SOURCES, fetchSource } from './sources.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(path.join(DIR, '.env')); } catch { /* dùng biến môi trường có sẵn */ }
+
+// Mặc định Node chỉ chờ 250ms cho mỗi địa chỉ IP, dễ báo "fetch failed" khi mạng chậm
+net.setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 const ONCE = process.argv.includes('--once');
 const TOKEN = (process.env.BOT_TOKEN || '').trim();
@@ -206,7 +210,14 @@ async function runOnce() {
   let messages = [];
   try {
     // Không xác nhận với Telegram ngay: offset chỉ có hiệu lực ở lượt sau, khi trạng thái đã lưu xong
-    const updates = await tg('getUpdates', { offset: state.offset, timeout: 0, allowed_updates: ['message'] });
+    let updates;
+    for (let attempt = 1; !updates; attempt++) {
+      try { updates = await tg('getUpdates', { offset: state.offset, timeout: 0, allowed_updates: ['message'] }); } catch (e) {
+        if (attempt === 5 || e.code === 401 || e.code === 404) throw e;
+        log(`Telegram lỗi, thử lại lần ${attempt}:`, e.message, e.cause?.code || '');
+        await sleep(attempt * 2000);
+      }
+    }
     for (const u of updates) { state.offset = u.update_id + 1; if (u.message) messages.push(u.message); }
   } catch (e) {
     if (e.code === 401 || e.code === 404) { console.error('Telegram từ chối token. Kiểm tra lại secret BOT_TOKEN.'); process.exit(1); }
@@ -219,6 +230,7 @@ async function runOnce() {
     if (/^\/check\b/i.test(m.text || '')) queue(m.chat.id, checkReply(result)); else await onMessage(m);
   }
   await flush();
+  for (let i = 1; state.outbox.length && i <= 4; i++) { await sleep(i * 2000); await flush(); }
   // Chỉ ghi khi có gì đáng lưu, hoặc 7 ngày một lần để GitHub không tắt lịch vì repo im lặng 60 ngày
   if (durable() !== before || !lastSaved || Date.now() - Date.parse(lastSaved) > 7 * 86_400_000) write();
 }
