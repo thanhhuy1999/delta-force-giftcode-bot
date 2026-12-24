@@ -31,8 +31,9 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const nameOf = (id) => SOURCES.find((s) => s.id === id)?.name || id;
 
 // ---------- Trạng thái ----------
+// done: chat -> thời điểm bấm /done, code thấy từ lúc đó trở về trước coi như đã nhập
 // codes: mọi code từng thấy; baselined: trang đã đọc lần đầu; outbox: tin chờ gửi (không mất khi rớt mạng)
-let state = { offset: 0, subscribers: [], codes: {}, baselined: [], outbox: [], health: {}, lastScan: null, downAlerted: false };
+let state = { offset: 0, subscribers: [], codes: {}, baselined: [], outbox: [], done: {}, health: {}, lastScan: null, downAlerted: false };
 
 // Trên GitHub file trạng thái nằm trong repo, nên mã hóa bằng khóa suy ra từ token để không lộ chat ID
 const KEY = crypto.createHash('sha256').update('state:' + TOKEN).digest();
@@ -168,7 +169,7 @@ function line(c) {
 
 // ---------- Lệnh ----------
 const WHEN = ONCE ? 'Khoảng 20 phút một lần' : `Mỗi ${MINUTES} phút`;
-const HELP = ['/codes – các code đang được đăng', '/check – quét ngay', '/status – tình trạng các trang', '/stop – tắt thông báo'];
+const HELP = ['/codes – các code bạn chưa nhập', '/done – đánh dấu đã nhập hết, không nhắc lại', '/all – mọi code đang được đăng', '/check – quét ngay', '/status – tình trạng các trang', '/stop – tắt thông báo'];
 let lastManual = 0;
 
 async function onMessage(msg) {
@@ -181,13 +182,17 @@ async function onMessage(msg) {
   } else if (cmd === '/stop') {
     state.subscribers = state.subscribers.filter((c) => c !== chat);
     queue(chat, ['🔕 Đã tắt thông báo. Gõ /start để bật lại.']);
-  } else if (cmd === '/codes') {
-    const all = Object.values(state.codes).filter((c) => c.sources.length)
+  } else if (cmd === '/done') {
+    state.done[chat] = new Date().toISOString();
+    queue(chat, ['✅ Đã đánh dấu nhập hết. Từ giờ /codes chỉ hiện code mới hơn. Gõ /all nếu muốn xem lại tất cả.']);
+  } else if (cmd === '/codes' || cmd === '/all') {
+    const since = cmd === '/codes' ? state.done[chat] || '' : '';
+    const all = Object.values(state.codes).filter((c) => c.sources.length && c.first > since)
       .sort((a, b) => a.expiredAt.length - b.expiredAt.length || b.first.localeCompare(a.first) || b.sources.length - a.sources.length);
     const list = all.slice(0, 30);
     const usable = all.filter((c) => !c.expiredAt.length).slice(0, 120); // giữ dòng gộp dưới giới hạn 4096 ký tự của Telegram
     queue(chat, list.length ? [`📋 <b>${list.length} code đang được đăng</b> (chưa chắc còn hạn, chạm để chép)`, '', ...list.map(line), '',
-      ...(usable.length ? [`📎 <b>Chép tất cả ${usable.length} code chưa bị ghi hết hạn:</b>`, joined(usable), ''] : []), footer] : ['Chưa có dữ liệu, thử lại sau ít phút.']);
+      ...(usable.length ? [`📎 <b>Chép tất cả ${usable.length} code chưa bị ghi hết hạn:</b>`, joined(usable), ''] : []), footer] : [since ? '👍 Chưa có code nào mới từ lần bạn đánh dấu đã nhập hết. Gõ /all để xem lại code cũ.' : 'Chưa có dữ liệu, thử lại sau ít phút.']);
   } else if (cmd === '/check') {
     if (Date.now() - lastManual < 60_000) queue(chat, ['⏳ Vừa quét xong, đợi 1 phút rồi thử lại.']);
     else {
@@ -223,8 +228,8 @@ async function runOnce() {
     if (e.code === 401 || e.code === 404) { console.error('Telegram từ chối token. Kiểm tra lại secret BOT_TOKEN.'); process.exit(1); }
     log('Không lấy được lệnh:', e.message);
   }
-  const isSub = (m) => /^\/(start|stop)\b/i.test(m.text || '');
-  for (const m of messages.filter(isSub)) await onMessage(m); // đăng ký trước để kịp nhận code của lượt này
+  const isSub = (m) => /^\/(start|stop|done)\b/i.test(m.text || '');
+  for (const m of messages.filter(isSub)) await onMessage(m); // xử lý trước khi quét, để code mới của lượt này vẫn được báo và không bị tính là đã nhập
   const result = await scan();
   for (const m of messages.filter((m) => !isSub(m))) {
     if (/^\/check\b/i.test(m.text || '')) queue(m.chat.id, checkReply(result)); else await onMessage(m);

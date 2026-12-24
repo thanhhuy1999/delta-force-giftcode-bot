@@ -34,7 +34,9 @@ Bạn bè cũng nhận được thông báo nếu tự gõ `/start` với bot.
 | Lệnh | Tác dụng |
 |---|---|
 | `/start` | Bật thông báo |
-| `/codes` | Tối đa 30 code đang được đăng |
+| `/codes` | Các code chưa đánh dấu đã nhập (tối đa 30, kèm dòng gộp để chép hết) |
+| `/done` | Đánh dấu đã nhập hết code hiện có, không nhắc lại |
+| `/all` | Mọi code đang được đăng, kể cả đã nhập |
 | `/check` | Quét ngay |
 | `/status` | Trang nào đọc được, trang nào lỗi |
 | `/stop` | Tắt thông báo |
